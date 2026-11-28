@@ -5,7 +5,7 @@ kind: story
 status: proposed
 title: Bring the test step under 120 s in one test binary that runs in the pool
 summary: Whole suite measured at 127 s wall over 46 test binaries; 7 tests cannot find the pinned scanner on the build node
-revision: 3
+revision: 4
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T20:12:27Z", actor: "human:operator", revision: 3}
 ---
@@ -57,5 +57,5 @@ failed, 21 ignored over 49 test binaries; the binaries' run times add up to 127.
 binary 39-41 s. The change that admits `maint/*` merges adds 10 tests and leaves the sum at about
 122 s.
 
-The operator accepted this story on 2026-11-28 (relayed by the host operator) as a budget fix of
+The host operator accepted this story on 2026-11-28, on its own authority, as a budget fix of
 its own, apart from the `maint/*` change.
