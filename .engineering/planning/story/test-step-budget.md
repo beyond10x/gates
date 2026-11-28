@@ -2,10 +2,12 @@
 format: aep.planning-md/3
 id: story:test-step-budget
 kind: story
-status: draft
+status: proposed
 title: Bring the test step under 120 s in one test binary that runs in the pool
 summary: Whole suite measured at 127 s wall over 46 test binaries; 7 tests cannot find the pinned scanner on the build node
-revision: 1
+revision: 3
+transitions:
+- {from: "draft", to: "proposed", at: "2026-11-28T20:12:27Z", actor: "human:operator", revision: 3}
 ---
 ## Problem
 
@@ -46,3 +48,14 @@ passed count as the forge's `Gates correctness` run of the same commit.
 - `tests/*.rs` (46 files): cited.
 - `src/main.rs` (`gate`): inferred.
 - `.github/workflows/quality.yml`: cited.
+
+## Measured 2026-11-28
+
+Measured again on 2026-11-28 at `origin/main` 96bffda, through the pool's build node, with the pinned
+scanner named by `B10X_GATES_GITLEAKS`: `cargo test --locked --no-fail-fast` ran 849 passed, 0
+failed, 21 ignored over 49 test binaries; the binaries' run times add up to 127.8 s, the slowest
+binary 39-41 s. The change that admits `maint/*` merges adds 10 tests and leaves the sum at about
+122 s.
+
+The operator accepted this story on 2026-11-28 (relayed by the host operator) as a budget fix of
+its own, apart from the `maint/*` change.
