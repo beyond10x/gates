@@ -26,7 +26,12 @@ fn in_v0(name: &str) -> bool {
         return false;
     }
     let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--test-threads=1", "--nocapture"])
+        .args([
+            "--exact",
+            crate::test_name(module_path!(), name).as_str(),
+            "--test-threads=1",
+            "--nocapture",
+        ])
         .env(CHILD, "1")
         .env("GIT_CONFIG_PARAMETERS", "'protocol.version'='0'")
         .output()

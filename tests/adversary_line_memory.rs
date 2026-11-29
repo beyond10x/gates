@@ -1,15 +1,17 @@
 //! Adversary case, pass 2 of `story:hex-path-components`: memory `run` holds per
-//! line of a unit. One test in its own binary, because it reads the process's peak
-//! resident set, which any concurrent test would disturb.
+//! line of a unit. Each measurement runs in a child process of the test binary, because it
+//! reads the process's peak resident set, which any concurrent test would disturb.
 use b10x_gates::{
     git::Unit,
     policy::{Policy, Repository},
     scan::{self, SecretFinding, SecretScanner},
 };
-use std::{collections::BTreeMap, fs};
+use std::{collections::BTreeMap, fs, process::Command};
 
 const REPOSITORY: &str = "example/repository";
 const MIB: usize = 1024 * 1024;
+const SIZE: usize = 4 * MIB;
+const CHILD: &str = "adv_line_memory_child";
 
 struct NoSecrets;
 impl SecretScanner for NoSecrets {
@@ -69,21 +71,53 @@ fn peak_growth(bytes: Vec<u8>) -> usize {
 /// lines costs about 16 times its size (a 128 MiB blob, about 2 GiB).
 #[test]
 fn adv_run_memory_does_not_grow_with_the_number_of_lines() {
-    let size = 4 * MIB;
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            crate::test_name(module_path!(), CHILD).as_str(),
+            "--exact",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "child failed\n{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let measured = |name: &str| -> usize {
+        stdout
+            .lines()
+            .find_map(|line| line.split(&format!("{name}=")).nth(1))
+            .unwrap_or_else(|| panic!("no {name} measurement\n{stdout}"))
+            .trim()
+            .parse()
+            .unwrap()
+    };
+    let (control, empty) = (measured("CONTROL_BYTES"), measured("EMPTY_BYTES"));
+    assert!(
+        empty < control + 4 * SIZE,
+        "a {} MiB unit of empty lines grew the peak resident set by {} MiB; \
+         the same size in 4 KiB lines by {} MiB",
+        SIZE / MIB,
+        empty / MIB,
+        control / MIB
+    );
+}
+
+#[test]
+#[ignore = "child process entry point: run by adv_run_memory_does_not_grow_with_the_number_of_lines"]
+fn adv_line_memory_child() {
     // Control: the same size in 4 KiB lines.
-    let mut long = Vec::with_capacity(size);
-    while long.len() < size {
+    let mut long = Vec::with_capacity(SIZE);
+    while long.len() < SIZE {
         long.extend(std::iter::repeat_n(b'x', 4095));
         long.push(b'\n');
     }
     let control = peak_growth(long);
-    let empty = peak_growth(vec![b'\n'; size]);
-    assert!(
-        empty < control + 4 * size,
-        "a {} MiB unit of empty lines grew the peak resident set by {} MiB; \
-         the same size in 4 KiB lines by {} MiB",
-        size / MIB,
-        empty / MIB,
-        control / MIB
-    );
+    let empty = peak_growth(vec![b'\n'; SIZE]);
+    println!("CONTROL_BYTES={control}");
+    println!("EMPTY_BYTES={empty}");
 }

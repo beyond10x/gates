@@ -63,7 +63,7 @@ fn text(output: &Output) -> String {
 fn child(name: &str, variable: &str, value: Option<&OsStr>) -> String {
     let mut command = Command::new(std::env::current_exe().unwrap());
     command.args([
-        name,
+        crate::test_name(module_path!(), name).as_str(),
         "--exact",
         "--ignored",
         "--nocapture",

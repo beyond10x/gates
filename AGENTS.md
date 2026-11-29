@@ -15,5 +15,5 @@ Never commit credentials or private policy terms, including in fixtures, filenam
 
 Candidate Git objects are data. While private policy is available, never check out candidate files or execute candidate scripts, actions, build configuration, filters or tools. Missing policy, incomplete objects, ambiguous results and invalid signatures fail closed. A verified receipt must cause zero scanner invocations.
 
-Run `cargo test --locked`, `cargo fmt --all --check` and `cargo clippy --all-targets --locked -- -D warnings`. Security regression tests must fail when their guard is removed; record mutation evidence. Use the existing `b10x-bot[bot]` identity for delivery. Release bare annotated version tags only after the gate; verify the GitHub release and binary/checksum artifacts before adopting consumers.
+Run `cargo run --locked -- gate`: the tests under cargo-nextest (a test over 60 s fails, the step over 120 s fails), `cargo fmt --all --check` and `cargo clippy --all-targets --locked -- -D warnings`. Integration tests are modules of `tests/main.rs`, one binary. Security regression tests must fail when their guard is removed; record mutation evidence. Use the existing `b10x-bot[bot]` identity for delivery. Release bare annotated version tags only after the gate; verify the GitHub release and binary/checksum artifacts before adopting consumers.
 
