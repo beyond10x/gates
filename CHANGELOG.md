@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.35 — 2026-11-29
 
 - A binary file is read by the private rules only in its runs of text: maximal runs of
   printable ASCII, the tab and well-formed UTF-8 characters beyond ASCII that are not control
