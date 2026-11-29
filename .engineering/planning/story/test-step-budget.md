@@ -2,12 +2,14 @@
 format: aep.planning-md/3
 id: story:test-step-budget
 kind: story
-status: proposed
+status: implemented
 title: Bring the test step under 120 s in one test binary that runs in the pool
 summary: Whole suite measured at 127 s wall over 46 test binaries; 7 tests cannot find the pinned scanner on the build node
-revision: 4
+revision: 7
 transitions:
 - {from: "draft", to: "proposed", at: "2026-11-28T20:12:27Z", actor: "human:operator", revision: 3}
+- {from: "proposed", to: "active", at: "2026-11-29T20:41:16Z", actor: "human:operator", revision: 6, decided_on: {"recorded":{"test_result":1}}}
+- {from: "active", to: "implemented", at: "2026-11-29T20:41:16Z", actor: "human:operator", revision: 7, decided_on: {"recorded":{"test_result":1}}}
 ---
 ## Problem
 
@@ -59,3 +61,11 @@ binary 39-41 s. The change that admits `maint/*` merges adds 10 tests and leaves
 
 The host operator accepted this story on 2026-11-28, on its own authority, as a budget fix of
 its own, apart from the `maint/*` change.
+
+## Delivered
+
+PR #73, merge 30079af. Opt-level 3 for the regex, aho-corasick, memchr and sha2 crates in the dev
+profile; one integration-test binary (`tests/main.rs`); the gate's test step runs
+`cargo nextest run --locked`, prints the ten slowest tests and fails over 120 s; nextest kills a
+test at 60 s. Forge run of the PR: 853 tests run, 853 passed, 22 skipped; test step 73.7 s wall.
+Workstation: 19.2-33.2 s wall (152-208 s before).
