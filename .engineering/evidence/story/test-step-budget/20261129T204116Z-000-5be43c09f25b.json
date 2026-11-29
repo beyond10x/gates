@@ -1,0 +1,13 @@
+{
+  "at": "2026-11-29T20:41:16Z",
+  "actor": "human:operator",
+  "artifact": "story:test-step-budget",
+  "kind": "story",
+  "revision": 5,
+  "change": {
+    "change": "evidence",
+    "kind": "test_result",
+    "source": "Gates correctness on PR 73 head 14ce890: 853 passed, test step 73.7 s; merged as 30079af",
+    "reference": "https://github.com/beyond10x/gates/actions/runs/46307086273"
+  }
+}
