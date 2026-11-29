@@ -215,7 +215,8 @@ fn instruction_bytes_are_not_prose_but_the_complete_artifact_digest_is_reported(
 fn private_identifiers_and_personal_paths_in_data_are_refused_without_echoing_them() {
     for forbidden in ["xyz", &["private", "fixture", "identifier"].join("-")] {
         let fixture = Fixture::new(forbidden);
-        let artifact = fixture.write("artifact", &elf64(b"\x90\x90", forbidden.as_bytes()));
+        let data = format!("see {forbidden}");
+        let artifact = fixture.write("artifact", &elf64(b"\x90\x90", data.as_bytes()));
         let output = fixture.run(&artifact);
         assert!(!output.status.success(), "{forbidden}");
         assert!(
@@ -425,9 +426,9 @@ fn a_dynamic_executable_or_a_static_one_without_name_service_switch_is_not_refus
 }
 
 // Mach-O and PE executables are validated the way an ELF executable is: a complete, bounded,
-// in-range and non-overlapping section inventory; every byte of non-executable sections and
-// printable runs of four bytes or more of the whole file to the private rules; printable runs
-// to the pinned secret scanner. No rule is exempted for them.
+// in-range and non-overlapping section inventory; the runs of text of six bytes or more of the
+// whole file to the private rules; printable runs to the pinned secret scanner. No rule is
+// exempted for them.
 
 /// A Mach-O universal file of an arm64 slice and an x86-64 slice built from `text` and `data`.
 fn fat(text: &[u8], data: &[u8]) -> Vec<u8> {
@@ -523,9 +524,9 @@ fn private_identifiers_and_personal_paths_in_macho_and_pe_data_are_refused() {
         ["", "home", "runner", "work", "tool", "src", "main.rs"].join("/"),
     ];
     for (format, build, _) in FORMATS {
-        // Three bytes in a data section: only the raw section bytes carry them.
+        // Three bytes in a data section, read once they are written as text.
         for (data, rule, hidden) in [
-            (b"\0xyz\0".to_vec(), "private rule", "xyz"),
+            (b"\0see xyz\0".to_vec(), "private rule", "xyz"),
             (
                 forbidden.as_bytes().to_vec(),
                 "private rule",

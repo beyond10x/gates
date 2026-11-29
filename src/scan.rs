@@ -208,6 +208,89 @@ pub fn expected_results<'a, U: Inspected + 'a>(
         .collect()
 }
 
+/// How many leading bytes the binary test reads, as Git's own test does.
+const BINARY_PROBE: usize = 8192;
+
+/// A file is binary when a NUL byte appears in its first 8,192 bytes: the test Git uses to
+/// decide whether to show a diff, and the one `run` uses for a blob. Text never carries a NUL;
+/// an executable, an image or a compressed stream almost always does.
+pub fn is_binary(bytes: &[u8]) -> bool {
+    bytes.iter().take(BINARY_PROBE).any(|b| *b == 0)
+}
+
+/// The shortest run of text in a binary file the private rules read, in bytes.
+///
+/// A binary carries text (string literals, paths, help) between bytes that are not text
+/// (instructions, addresses, tables). An instruction or an address can spell three or four
+/// letters by chance: `jae` with its displacement and the padding after it, a `lea` with a
+/// RIP-relative displacement, a four-byte address in a table. Measured 2026-11-29 on seven
+/// release builds of a Rust tool (Linux, macOS and Windows; x86_64 and aarch64): every such
+/// coincidence with a private token sat in a run of three or four bytes (a minimum of 4 still
+/// refused one build, 5 refused none), and `strings -n 6` over the same builds found none. Six
+/// leaves two bytes of margin and still reads any string literal of six bytes or more, so a
+/// name written as text in a binary (an address, a path segment, a sentence) is still refused.
+/// What this does not read is a run of text shorter than six bytes standing alone between
+/// bytes that are not text.
+pub const TEXT_RUN_MINIMUM: usize = 6;
+
+/// Where a broken rule sits: a line of a text, or the byte offset of a run of text in a
+/// binary file, where a line number means nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Place {
+    Line(usize),
+    Offset(usize),
+}
+
+impl From<usize> for Place {
+    fn from(line: usize) -> Self {
+        Self::Line(line)
+    }
+}
+
+impl std::fmt::Display for Place {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Line(line) => write!(f, "line {line}"),
+            Self::Offset(offset) => write!(f, "offset {offset}"),
+        }
+    }
+}
+
+/// The maximal runs of text in `bytes` of at least `TEXT_RUN_MINIMUM` bytes, as byte ranges.
+/// Text is printable ASCII (0x20 to 0x7e), the tab, and every well-formed UTF-8 encoding of a
+/// character beyond ASCII that is not a control character. The last keeps what the rules read
+/// in a text: a literal spelled with letters beyond ASCII, and a Unicode format character
+/// inserted into a literal, which `Matchers::line` removes before matching. A line break ends a
+/// run, so each run is read as one line.
+pub fn text_runs(bytes: &[u8]) -> Vec<Range<usize>> {
+    let mut runs = Vec::new();
+    let mut start = 0;
+    let mut at = 0;
+    let mut close = |start: usize, end: usize| {
+        if end - start >= TEXT_RUN_MINIMUM {
+            runs.push(start..end);
+        }
+    };
+    for chunk in bytes.utf8_chunks() {
+        for (i, ch) in chunk.valid().char_indices() {
+            let text =
+                ch == '\t' || (' '..='~').contains(&ch) || !(ch.is_ascii() || ch.is_control());
+            if !text {
+                close(start, at + i);
+                start = at + i + ch.len_utf8();
+            }
+        }
+        at += chunk.valid().len();
+        if !chunk.invalid().is_empty() {
+            close(start, at);
+            at += chunk.invalid().len();
+            start = at;
+        }
+    }
+    close(start, at);
+    runs
+}
+
 /// The private rules, compiled once. Literals are escaped; patterns are not.
 pub struct Matchers {
     private: Vec<regex::bytes::Regex>,
@@ -480,6 +563,39 @@ impl Matchers {
         broken.sort_unstable();
         broken
     }
+
+    /// Every broken rule in a binary file, with the byte offset of the run of text it sits in.
+    /// Only the runs of `text_runs` are read, each as its own line, so bytes that are not text
+    /// never join two runs into one term and a token spelled by instructions or addresses
+    /// between them is not read as prose.
+    pub fn binary_text(&self, bytes: &[u8]) -> Vec<(usize, &'static str)> {
+        let mut broken = Vec::new();
+        for run in text_runs(bytes) {
+            let text = &bytes[run.clone()];
+            let mut rules = self.line(text);
+            if !rules.contains(&"personal-paths") && !self.hex_paths(text).is_empty() {
+                rules.push("personal-paths");
+            }
+            broken.extend(rules.into_iter().map(|rule| (run.start, rule)));
+        }
+        broken
+    }
+
+    /// Every broken rule in a file published outside Git: by `text` when it is text, and by
+    /// `binary_text` when `is_binary` says it is binary.
+    pub fn content(&self, bytes: &[u8]) -> Vec<(Place, &'static str)> {
+        if is_binary(bytes) {
+            self.binary_text(bytes)
+                .into_iter()
+                .map(|(offset, rule)| (Place::Offset(offset), rule))
+                .collect()
+        } else {
+            self.text(bytes)
+                .into_iter()
+                .map(|(line, rule)| (Place::Line(line), rule))
+                .collect()
+        }
+    }
 }
 
 fn newlines(bytes: &[u8]) -> usize {
@@ -579,7 +695,7 @@ fn batch(
             .unwrap_or_default();
         // A compiled artifact, an archive or an image carries no prose. Gitleaks
         // still reads it; the private literal and path rules do not.
-        let binary = unit.bytes.iter().take(8192).any(|b| *b == 0);
+        let binary = is_binary(&unit.bytes);
         // Sets, not lists: a unit can carry a finding on every one of its lines,
         // and each later pass asks whether a line already has one.
         let mut reported: HashSet<usize> = HashSet::new();
