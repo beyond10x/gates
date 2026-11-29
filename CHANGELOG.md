@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.35 — 2026-11-29
+
+- A binary file is read by the private rules only in its runs of text: maximal runs of
+  printable ASCII, the tab and well-formed UTF-8 characters beyond ASCII that are not control
+  characters, of six bytes or more, each read as one line and reported by its byte offset
+  (`offset N private-identifiers`) instead of a line number. This holds for an executable
+  release asset or archive member (`gh -- release create|upload`, `scan-artifact`) and for a
+  binary file given to `scan-text` or carried as a UTF-8 archive member, binary meaning a NUL
+  in its first 8,192 bytes, the test a Git blob already gets. Before, every byte of an
+  executable's non-executable sections and its printable runs of four bytes or more were read,
+  and `scan-text` read a binary as text, so a token that machine code or an address table spells
+  between bytes that are not text (`jae` and its displacement before `nopw` padding, a `lea`
+  with a RIP-relative displacement, a four-byte address) refused release builds. A name written
+  as text in a binary, six bytes or more, is still refused. Text files and text members are read
+  as before; the secret scanner reads what it read before.
+
 ## 0.1.34 — 2026-11-28
 
 - `gh -- release create`, `gh -- release upload` and `scan-artifact` read Mach-O and PE

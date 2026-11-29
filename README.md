@@ -66,15 +66,17 @@ formats are an ELF64 little-endian `ET_EXEC` or `ET_DYN` file, a thin 64-bit lit
 PE32 executable image or DLL, each of at most 128 MiB, with no more than 4096 sections and 4096
 segments. Its complete section, segment and slice ranges must be in bounds; file-backed sections
 and slices may not overlap; compressed and encrypted sections are refused. The private-identifier and
-personal-path policy reads every byte from non-executable sections, preserving its existing UTF-8
-and format-character handling. Pinned Gitleaks reads printable runs of any length from those
-sections. Both checks additionally read printable runs of at least four bytes from the complete
-file. Marking a normal string executable therefore does not hide it, while a three-byte instruction
-encoding is not treated as prose. A successful report includes the complete original file's
-SHA-256, original, privacy and extracted byte counts, non-null section count, format, and scanner
-invocation count. The extraction does not establish that encoded, encrypted, or strings shorter
-than four bytes in executable sections contain no private data; unsupported or ambiguous artifacts
-refuse rather than receiving an exception.
+personal-path policy reads every run of text of at least six bytes in the complete file, each as its
+own line: printable ASCII, the tab, and well-formed UTF-8 characters beyond ASCII that are not control
+characters, so format characters inserted into a term are still removed before matching. Pinned
+Gitleaks reads printable runs of any length from non-executable sections and printable runs of at
+least four bytes from the complete file. Marking a normal string executable therefore does not hide
+it, while a token that instructions, addresses or tables spell between bytes that are not text is
+not treated as prose. A successful report includes the complete original file's SHA-256, original,
+privacy and extracted byte counts, non-null section count, format, and scanner invocation count. The
+extraction does not establish that encoded, encrypted or UTF-16 text, or text shorter than six bytes
+standing alone, contains no private data; unsupported or ambiguous artifacts refuse rather than
+receiving an exception.
 
 The boundary: a raw `gh` or `curl` invoked outside `b10x-gates` is unguarded. Route delivery through the verbs.
 
