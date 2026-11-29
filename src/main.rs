@@ -230,8 +230,8 @@ fn execute(args: Args) -> Result<()> {
             bootstrap(scanner.parent().context("scanner directory missing")?)?;
         }
         let scanner = fs::canonicalize(scanner)?;
+        test_step(&args.repo, &scanner)?;
         for command in [
-            vec!["test", "--locked"],
             vec!["fmt", "--all", "--check"],
             vec![
                 "clippy",
@@ -1175,6 +1175,124 @@ fn refuse_broken<P: Copy + Into<scan::Place>>(what: &str, broken: &[(P, &str)]) 
     Ok(())
 }
 
+/// The most wall time the test step may take; `.config/nextest.toml` holds the same bound as
+/// `global-timeout`, and kills a single test at 60 s.
+const TEST_STEP_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// The gate's test step: refuse before any test runs when cargo-nextest or the pinned scanner
+/// is missing, build the tests outside the bound, run them under cargo-nextest, print the ten
+/// slowest tests from its JUnit report, and fail a run that took longer than the bound.
+fn test_step(repo: &std::path::Path, scanner: &std::path::Path) -> Result<()> {
+    let cargo = |args: &[&str]| {
+        let mut command = std::process::Command::new("cargo");
+        command
+            .current_dir(repo)
+            .args(args)
+            .env("B10X_GATES_GITLEAKS", scanner);
+        command
+    };
+    let nextest = cargo(&["nextest", "--version"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    ensure!(
+        nextest.is_ok_and(|status| status.success()),
+        "the test step needs cargo-nextest (the version .config/nextest.toml requires) on PATH: \
+         `cargo install --locked cargo-nextest`; no test was run"
+    );
+    let version = std::process::Command::new(scanner)
+        .arg("version")
+        .env_clear()
+        .stdin(std::process::Stdio::null())
+        .output();
+    ensure!(
+        version.is_ok_and(|output| {
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).trim() == b10x_gates::GITLEAKS_VERSION
+        }),
+        "the test step needs the pinned Gitleaks {} at {} (B10X_GATES_GITLEAKS); no test was run",
+        b10x_gates::GITLEAKS_VERSION,
+        scanner.display()
+    );
+    let built = cargo(&[
+        "nextest",
+        "run",
+        "--locked",
+        "--profile",
+        "default",
+        "--no-run",
+    ])
+    .status()?;
+    ensure!(
+        built.success(),
+        "Gates correctness gate failed: the tests do not build"
+    );
+    let metadata = cargo(&["metadata", "--locked", "--format-version", "1", "--no-deps"])
+        .stderr(std::process::Stdio::inherit())
+        .output()?;
+    ensure!(metadata.status.success(), "cargo metadata failed");
+    let target: PathBuf =
+        serde_json::from_slice::<serde_json::Value>(&metadata.stdout)?["target_directory"]
+            .as_str()
+            .context("cargo metadata names no target directory")?
+            .into();
+    let report = target.join("nextest/default/junit.xml");
+    match fs::remove_file(&report) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error)?,
+        _ => {}
+    }
+    let start = std::time::Instant::now();
+    let status = cargo(&["nextest", "run", "--locked", "--profile", "default"]).status()?;
+    let elapsed = start.elapsed();
+    let junit = fs::read_to_string(&report).ok();
+    if let Some(junit) = &junit {
+        println!("the ten slowest tests:");
+        for (time, name) in slowest(junit, 10) {
+            println!("{time:>9.3}s {name}");
+        }
+    }
+    println!("test step: {:.1} s wall", elapsed.as_secs_f64());
+    ensure!(status.success(), "Gates correctness gate failed: tests");
+    ensure!(
+        junit.is_some(),
+        "the test step wrote no report at {}",
+        report.display()
+    );
+    ensure!(
+        elapsed <= TEST_STEP_LIMIT,
+        "Gates correctness gate failed: the test step took {:.1} s, over its {} s budget",
+        elapsed.as_secs_f64(),
+        TEST_STEP_LIMIT.as_secs()
+    );
+    Ok(())
+}
+
+/// The `count` slowest test cases of a JUnit report, slowest first, as (seconds, name).
+fn slowest(junit: &str, count: usize) -> Vec<(f64, String)> {
+    let case = regex::Regex::new(r"<testcase\s[^>]*>").expect("static pattern");
+    let attribute = |tag: &str, name: &str| {
+        regex::Regex::new(&format!(r#"\s{name}="([^"]*)""#))
+            .expect("static pattern")
+            .captures(tag)
+            .map(|v| v[1].to_owned())
+    };
+    let mut cases: Vec<(f64, String)> = case
+        .find_iter(junit)
+        .filter_map(|tag| {
+            let tag = tag.as_str();
+            let time = attribute(tag, "time")?.parse().ok()?;
+            let name = attribute(tag, "name")?;
+            Some(match attribute(tag, "classname") {
+                Some(binary) => (time, format!("{binary} {name}")),
+                None => (time, name),
+            })
+        })
+        .collect();
+    cases.sort_by(|a, b| b.0.total_cmp(&a.0));
+    cases.truncate(count);
+    cases
+}
+
 fn bootstrap(directory: &std::path::Path) -> Result<()> {
     let (platform, checksum) = match (std::env::consts::OS, std::env::consts::ARCH) {
         ("linux", "x86_64") => (
@@ -1230,4 +1348,29 @@ fn bootstrap(directory: &std::path::Path) -> Result<()> {
         directory.join("gitleaks"),
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::slowest;
+
+    /// The report nextest writes: one `testcase` per test, its seconds in `time`, the binary in
+    /// `classname`; attributes in any order, cases in any order.
+    #[test]
+    fn the_slowest_cases_come_first_with_their_binary() {
+        let junit = r#"<testsuites><testsuite name="b10x-gates::main" tests="3">
+<testcase name="a::quick" classname="b10x-gates::main" timestamp="2026-11-29T00:00:00Z" time="0.010"></testcase>
+<testcase time="12.500" name="b::slow" classname="b10x-gates::main"><failure type="test failure"/></testcase>
+<testcase name="c::middle" classname="b10x-gates" time="3.25"/>
+</testsuite></testsuites>"#;
+        assert_eq!(
+            slowest(junit, 2),
+            vec![
+                (12.5, "b10x-gates::main b::slow".to_owned()),
+                (3.25, "b10x-gates c::middle".to_owned()),
+            ]
+        );
+        assert_eq!(slowest(junit, 10).len(), 3);
+        assert!(slowest("<testsuites/>", 10).is_empty());
+    }
 }

@@ -235,7 +235,7 @@ fn run_child(child: &str, env: &[(&str, &str)]) -> String {
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            child,
+            crate::test_name(module_path!(), child).as_str(),
             "--ignored",
             "--nocapture",
             "--test-threads=1",

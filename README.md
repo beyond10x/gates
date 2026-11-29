@@ -102,13 +102,13 @@ Version 0.1.3 adds `forbidden_patterns` and `allow_patterns`, widens the persona
 cargo build --locked
 target/debug/b10x-gates bootstrap --directory "$HOME/.cache/b10x-gates/scanner"
 export B10X_GATES_GITLEAKS="$HOME/.cache/b10x-gates/scanner/gitleaks"
-cargo test --locked
+cargo nextest run --locked
 cargo fmt --all --check
 cargo clippy --all-targets --locked -- -D warnings
 ```
 
 The real-scanner tests fail if Gitleaks is unavailable; they never silently skip. Tests cover index isolation, intermediate commits, metadata/tags, suppression attacks, private-output redaction, hostile candidate files, hook chaining, cryptographic rejection, zero-invocation reuse and ancestor receipt reuse. ESS models the signed receipt and the bot's `merge`, `revert` and `delete-branch` under `ess/`.
 
-`cargo run --locked -- gate` performs the complete repository gate and installs the pinned scanner if missing; CI delegates to this same Rust command.
+`cargo run --locked -- gate` performs the complete repository gate and installs the pinned scanner if missing; CI delegates to this same Rust command. Its test step refuses before any test runs when cargo-nextest or the pinned scanner is missing, builds the tests, then runs them under cargo-nextest (`.config/nextest.toml`): a test over 60 s is killed and fails, the step fails over 120 s, and it prints its ten slowest tests. The integration tests are modules of one binary, `tests/main.rs`.
 
 Release only from gated `main` with a bare annotated version tag. Publish the static Linux binary and `SHA256SUMS`, verify both after downloading them, and verify the GitHub release author is the organization bot before pinning consumers. Build release binaries for `x86_64-unknown-linux-musl` with Rust source-path remapping and validate them with `scan-artifact` before publication. A static glibc build loads the host's `libnss_*` modules to resolve names and crashes on its second GitHub request (0.1.19); `scan-artifact` refuses a static executable that carries glibc's name service switch. Documentation publication and downstream releases are separate operations.

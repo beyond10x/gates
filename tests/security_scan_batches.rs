@@ -575,7 +575,7 @@ fn process_memory_stays_near_one_batch_whatever_the_candidate_size() {
     let growth = |operation: &str| -> usize {
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
-                MEMORY_CHILD,
+                crate::test_name(module_path!(), MEMORY_CHILD).as_str(),
                 "--exact",
                 "--ignored",
                 "--nocapture",

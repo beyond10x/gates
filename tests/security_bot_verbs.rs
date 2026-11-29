@@ -159,7 +159,12 @@ fn commit_and_push_ignore_configuration_from_the_environment() {
         for variable in ["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"] {
             let mut command = Command::new(std::env::current_exe().unwrap());
             command
-                .args(["--exact", NAME, "--test-threads=1", "--nocapture"])
+                .args([
+                    "--exact",
+                    crate::test_name(module_path!(), NAME).as_str(),
+                    "--test-threads=1",
+                    "--nocapture",
+                ])
                 .env("B10X_GATES_TEST_ENVIRONMENT", "1");
             if variable == "GIT_CONFIG_PARAMETERS" {
                 command.env(variable, "'core.hookspath'='/nonexistent'");

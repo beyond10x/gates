@@ -7,8 +7,7 @@
 //! can run and nothing reaches GitHub. A refusal that names neither the absent bot
 //! configuration nor `policy.json` came before the token step and before the policy was
 //! read; an error naming the absent bot configuration reached the token step.
-#[path = "support/formats.rs"]
-mod formats;
+use crate::formats;
 
 use b10x_gates::policy::Policy;
 use formats::{

@@ -5,6 +5,11 @@ edition = "2024"
 license = "Apache-2.0"
 description = "Common security checks, signed Git evidence, and bot delivery"
 repository = "https://github.com/beyond10x/gates"
+autotests = false
+
+[[test]]
+name = "main"
+path = "tests/main.rs"
 
 [dependencies]
 anyhow = "1"
@@ -32,6 +37,24 @@ object = { version = "0.40", default-features = false, features = ["elf", "macho
 [profile.dev]
 debug = 0
 incremental = false
+
+[profile.dev.package.regex]
+opt-level = 3
+
+[profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.regex-syntax]
+opt-level = 3
+
+[profile.dev.package.aho-corasick]
+opt-level = 3
+
+[profile.dev.package.memchr]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
 
 [profile.release]
 strip = true

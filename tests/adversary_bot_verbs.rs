@@ -176,7 +176,11 @@ fn commit_and_push_run_the_hooks_whatever_the_environment() {
         let mut failures = Vec::new();
         for (label, variables) in injected {
             let output = Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", NAME, "--test-threads=1"])
+                .args([
+                    "--exact",
+                    crate::test_name(module_path!(), NAME).as_str(),
+                    "--test-threads=1",
+                ])
                 .env("B10X_GATES_ADVERSARY_ENVIRONMENT", "1")
                 .envs(variables.iter().copied())
                 .output()

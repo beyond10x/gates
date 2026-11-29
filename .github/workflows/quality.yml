@@ -26,6 +26,20 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
+      - name: Install the pinned cargo-nextest release
+        env:
+          NEXTEST_VERSION: 0.9.143
+          NEXTEST_SHA256: 66786b9abe23920d022a182d1416b1bbc8130dd4872a9553d76985a1708dcd1e
+        run: |
+          set -euo pipefail
+          archive="cargo-nextest-$NEXTEST_VERSION-x86_64-unknown-linux-gnu.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/$archive" \
+            "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST_VERSION/$archive"
+          echo "$NEXTEST_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/nextest-bin"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/nextest-bin" cargo-nextest
+          echo "$RUNNER_TEMP/nextest-bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/nextest-bin/cargo-nextest" nextest --version | grep -F "cargo-nextest $NEXTEST_VERSION "
       - name: Correctness, format and lint
         env:
           B10X_GATES_GITLEAKS: ${{ runner.temp }}/gitleaks/gitleaks

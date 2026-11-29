@@ -361,7 +361,11 @@ fn merge_ignores_configuration_from_the_environment() {
         for (variable, value) in injected {
             let mut command = Command::new(std::env::current_exe().unwrap());
             command
-                .args(["--exact", NAME, "--test-threads=1"])
+                .args([
+                    "--exact",
+                    crate::test_name(module_path!(), NAME).as_str(),
+                    "--test-threads=1",
+                ])
                 .env("B10X_GATES_TEST_ENVIRONMENT", "1")
                 .env(variable, value);
             if variable == "GIT_CONFIG_COUNT" {

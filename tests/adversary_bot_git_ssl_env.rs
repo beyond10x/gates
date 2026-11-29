@@ -118,7 +118,7 @@ fn bot_push_resolves(root: &Path) -> Vec<(String, String)> {
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
-            "child_bot_push",
+            crate::test_name(module_path!(), "child_bot_push").as_str(),
             "--ignored",
             "--nocapture",
             "--test-threads=1",

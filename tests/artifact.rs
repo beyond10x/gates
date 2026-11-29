@@ -1,5 +1,4 @@
-#[path = "support/formats.rs"]
-mod formats;
+use crate::formats;
 
 use b10x_gates::{digest, policy::Policy};
 use formats::{
