@@ -121,7 +121,8 @@ enum Action {
         #[arg(long)]
         objects: PathBuf,
     },
-    /// Refuse a file that breaks a private rule, for content published outside Git.
+    /// Refuse a file that breaks a private rule, for content published outside Git. A binary
+    /// file (a NUL in its first 8,192 bytes) is read by its runs of text of six bytes or more.
     ScanText {
         #[arg(required = true)]
         path: Vec<PathBuf>,
@@ -421,7 +422,7 @@ fn execute(args: Args) -> Result<()> {
     if let Action::ScanText { path } = &args.command {
         let matchers = matchers(args.policy.as_deref())?;
         for file in path {
-            refuse(&matchers, &file.display().to_string(), &fs::read(file)?)?;
+            refuse_content(&matchers, &file.display().to_string(), &fs::read(file)?)?;
         }
         println!("{} file(s) carry no private rule", path.len());
         return Ok(());
@@ -1049,7 +1050,8 @@ struct Files<'a> {
 impl<'a> Files<'a> {
     /// An ELF, Mach-O or PE executable, known by its magic number, waits for the scan
     /// `scan-artifact` makes, which refuses what its parser cannot read; any other file must
-    /// be UTF-8 text that breaks no private rule, and waits for the secret scanner.
+    /// be UTF-8 text that breaks no private rule (a binary one, by `scan::is_binary`, read by
+    /// its runs of text), and waits for the secret scanner.
     fn admit(&mut self, matchers: &scan::Matchers, what: String, bytes: &'a [u8]) -> Result<()> {
         if artifact::is_executable(bytes) {
             self.executables.push((what, bytes));
@@ -1060,7 +1062,7 @@ impl<'a> Files<'a> {
             "{what}, is neither an ELF, Mach-O or PE executable nor UTF-8 text, so it cannot be \
              scanned"
         );
-        refuse(matchers, &format!("{what},"), bytes)?;
+        refuse_content(matchers, &format!("{what},"), bytes)?;
         self.texts.push((what, bytes));
         Ok(())
     }
@@ -1151,8 +1153,14 @@ fn refuse(matchers: &scan::Matchers, what: &str, bytes: &[u8]) -> Result<()> {
     refuse_broken(what, &matchers.text(bytes))
 }
 
-/// Refuse when `broken`, the rules some text breaks with their lines, is not empty.
-fn refuse_broken(what: &str, broken: &[(usize, &str)]) -> Result<()> {
+/// As `refuse`, for a file published outside Git: a binary file is read by its runs of text
+/// and refused with their byte offsets, any other file as text.
+fn refuse_content(matchers: &scan::Matchers, what: &str, bytes: &[u8]) -> Result<()> {
+    refuse_broken(what, &matchers.content(bytes))
+}
+
+/// Refuse when `broken`, the rules some text breaks with their lines or offsets, is not empty.
+fn refuse_broken<P: Copy + Into<scan::Place>>(what: &str, broken: &[(P, &str)]) -> Result<()> {
     ensure!(
         broken.is_empty(),
         "{what} breaks {} private rule(s): {}; private details remain local",
@@ -1160,7 +1168,7 @@ fn refuse_broken(what: &str, broken: &[(usize, &str)]) -> Result<()> {
         broken
             .iter()
             .take(6)
-            .map(|(line, rule)| format!("line {line} {rule}"))
+            .map(|(place, rule)| format!("{} {rule}", (*place).into()))
             .collect::<Vec<_>>()
             .join(", ")
     );

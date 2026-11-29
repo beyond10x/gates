@@ -4,18 +4,19 @@
 //! executables, thin 64-bit little-endian Mach-O executables and dynamic libraries, Mach-O
 //! universal files whose every slice is one of those, and PE32+ or PE32 images, each with a
 //! complete, bounded, in-range, non-overlapping and uncompressed section inventory. Privacy
-//! rules inspect every byte from non-executable sections, while the secret scanner receives
-//! their printable runs. Both also receive conventional printable runs of four bytes or more
-//! from the complete file. The latter prevents an executable section flag from hiding ordinary
-//! identifiers, paths, or secrets while excluding short instruction-byte coincidences, and it
-//! covers bytes outside every section and slice. This extraction does not prove that encoded,
-//! encrypted, or sub-four-byte executable content carries no private data.
+//! rules read every run of text of `scan::TEXT_RUN_MINIMUM` bytes or more in the complete
+//! file, each as its own line, whatever section or slice it lies in or outside: an executable
+//! section flag hides no string, and a token that instruction bytes, addresses or tables spell
+//! by chance between bytes that are not text is not read as prose. The secret scanner receives
+//! the printable runs of the non-executable sections and printable runs of four bytes or more
+//! from the complete file. This extraction does not prove that encoded, encrypted, UTF-16 or
+//! shorter text carries no private data.
 
 use crate::{
     digest,
     git::Unit,
     policy::Policy,
-    scan::{Matchers, SecretScanner},
+    scan::{Matchers, SecretScanner, text_runs},
 };
 use anyhow::{Context, Result, ensure};
 use object::{
@@ -81,7 +82,6 @@ pub fn validate_bytes(
     let sha256 = digest(bytes);
     let Extracted {
         format,
-        privacy,
         meaningful,
         sections,
     } = extract(bytes)?;
@@ -90,8 +90,10 @@ pub fn validate_bytes(
         "artifact carries no meaningful embedded text"
     );
 
+    // An executable the parser read is binary by its format, so its text runs are read
+    // without the NUL probe a file of unknown format needs.
     let matchers = Matchers::build(policy)?;
-    let broken = matchers.text(&privacy);
+    let broken = matchers.binary_text(bytes);
     ensure!(
         broken.is_empty(),
         "artifact breaks {} private rule(s): {}; private details remain local",
@@ -99,10 +101,11 @@ pub fn validate_bytes(
         broken
             .iter()
             .take(6)
-            .map(|(line, rule)| format!("line {line} {rule}"))
+            .map(|(offset, rule)| format!("offset {offset} {rule}"))
             .collect::<Vec<_>>()
             .join(", ")
     );
+    let privacy_bytes = text_runs(bytes).iter().map(ExactSizeIterator::len).sum();
 
     let unit = Unit {
         location: "artifact:embedded-text".into(),
@@ -120,7 +123,7 @@ pub fn validate_bytes(
         format,
         sha256,
         input_bytes: bytes.len(),
-        privacy_bytes: privacy.len(),
+        privacy_bytes,
         extracted_bytes: unit.bytes.len(),
         sections,
     })
@@ -145,10 +148,9 @@ fn read_bounded(path: &Path) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// What the scans read of one executable.
+/// What the secret scanner reads of one executable.
 struct Extracted {
     format: &'static str,
-    privacy: Vec<u8>,
     meaningful: Vec<u8>,
     sections: usize,
 }
@@ -157,7 +159,6 @@ struct Extracted {
 /// ranges they occupy, which may not overlap.
 #[derive(Default)]
 struct Sections {
-    privacy: Vec<u8>,
     meaningful: Vec<u8>,
     ranges: Vec<(u64, u64)>,
     count: usize,
@@ -165,7 +166,8 @@ struct Sections {
 
 impl Sections {
     /// A section with bytes in the file: its range must lie in the `length` bytes of the file
-    /// and hold exactly `data`. A non-executable section's bytes go to both texts.
+    /// and hold exactly `data`. A non-executable section's printable runs go to the text the
+    /// secret scanner reads.
     fn add(
         &mut self,
         length: usize,
@@ -194,7 +196,6 @@ impl Sections {
             ),
         }
         if !executable {
-            raw_section(data, &mut self.privacy)?;
             printable(data, 1, &mut self.meaningful)?;
         }
         Ok(())
@@ -212,19 +213,14 @@ impl Sections {
 
     /// Append another slice's text, within the bound of what the scans read.
     fn append(&mut self, slice: Sections) -> Result<()> {
-        for (output, input) in [
-            (&mut self.privacy, slice.privacy),
-            (&mut self.meaningful, slice.meaningful),
-        ] {
-            ensure!(
-                output
-                    .len()
-                    .checked_add(input.len())
-                    .is_some_and(|size| size <= MAX_EXTRACTED_BYTES),
-                "artifact extracted text exceeds supported size"
-            );
-            output.extend_from_slice(&input);
-        }
+        ensure!(
+            self.meaningful
+                .len()
+                .checked_add(slice.meaningful.len())
+                .is_some_and(|size| size <= MAX_EXTRACTED_BYTES),
+            "artifact extracted text exceeds supported size"
+        );
+        self.meaningful.extend_from_slice(&slice.meaningful);
         self.count += slice.count;
         Ok(())
     }
@@ -248,11 +244,9 @@ fn extract(bytes: &[u8]) -> Result<Extracted> {
 
     // A section marked executable is not enough to exempt ordinary embedded strings, and bytes
     // outside every section and slice are read the same way.
-    printable(bytes, 4, &mut sections.privacy)?;
     printable(bytes, 4, &mut sections.meaningful)?;
     Ok(Extracted {
         format,
-        privacy: sections.privacy,
         meaningful: sections.meaningful,
         sections: sections.count,
     })
@@ -548,21 +542,6 @@ fn pe_sections<Pe: ImageNtHeaders>(bytes: &[u8], file: &PeFile<'_, Pe>) -> Resul
     }
     sections.check_overlap()?;
     Ok(sections)
-}
-
-fn raw_section(bytes: &[u8], output: &mut Vec<u8>) -> Result<()> {
-    ensure!(
-        output
-            .len()
-            .checked_add(bytes.len() + 3)
-            .is_some_and(|size| size <= MAX_EXTRACTED_BYTES),
-        "artifact extracted text exceeds supported size"
-    );
-    output.extend_from_slice(bytes);
-    // A hard boundary prevents adjacent sections from inventing one identifier, including through
-    // the matcher's soft-wrap normalization.
-    output.extend_from_slice(b"\n\0\n");
-    Ok(())
 }
 
 fn printable(bytes: &[u8], minimum: usize, output: &mut Vec<u8>) -> Result<()> {

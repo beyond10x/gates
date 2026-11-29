@@ -1605,7 +1605,7 @@ fn relative_release_asset_is_read_against_the_repo() {
 fn release_binary_asset_is_scanned_as_scan_artifact_scans_it() {
     scanner_set();
     // A three-byte literal inside instruction bytes: the text rules find it in the file's
-    // bytes; `scan-artifact` reads printable runs of four bytes or more there, so it does not.
+    // bytes; `scan-artifact` reads runs of text of six bytes or more, so it does not.
     let short = "%&%";
     let sandbox = Sandbox::new().with_literals(&[short]);
     let dir = home_dir();
@@ -2085,6 +2085,174 @@ fn release_archive_member_neither_elf_nor_text_is_refused() {
             "",
         );
     }
+}
+
+// A binary file is read by its runs of text of six bytes or more, each as its own line; a text
+// file line by line, as before. A token an instruction or an address spells between bytes that
+// are not text is not prose; the same token written as text in a binary is.
+
+/// Three bytes, as short as a token a release build spells by chance. The underscore keeps it
+/// out of every random temporary name, which the argument scan reads.
+const SHORT: &str = "q_z";
+
+/// Code and a data table that spell `SHORT` between bytes that are not text, the shapes
+/// measured in release builds: `jae` and its displacement followed by `nopw` padding, a `lea`
+/// whose RIP-relative displacement holds it, and a four-byte address in a table. The longest of
+/// these runs of text is five bytes, `s` (0x73, the `jae`) and `.` (0x2e, the padding)
+/// included.
+fn spelled_by_chance() -> (Vec<u8>, Vec<u8>) {
+    let token = SHORT.as_bytes();
+    let code = [
+        &b"\x90\x73"[..],
+        token,
+        b".\x0f\x1f\x84\x00\x00\x00\x00\x00",
+        b"\x48\x8d\x3d",
+        token,
+        b"\xff\xc3",
+    ]
+    .concat();
+    let table = [
+        &b"\x10\x20\x00\x00"[..],
+        token,
+        b"\x00\x00\x00\x00safe release metadata\n",
+    ]
+    .concat();
+    (code, table)
+}
+
+/// The executable formats an archive member is read in.
+fn executables(code: &[u8], data: &[u8]) -> [(&'static str, Vec<u8>); 3] {
+    [
+        ("elf", elf64(code, data)),
+        ("macho", macho64(code, data)),
+        ("pe", pe(true, code, data)),
+    ]
+}
+
+/// `gh -- release upload v1 <archive>` in `sandbox`, the archive under the home directory.
+fn upload_archive_in(sandbox: &Sandbox, bytes: &[u8]) -> Run {
+    let dir = home_dir();
+    let asset = put(&dir, &format!("{TOP}.tar.gz"), bytes);
+    gh_in(sandbox, &["release", "upload", "v1", &asset])
+}
+
+/// `scan-text <file>` in `sandbox` on `bytes`.
+fn scan_text_in(sandbox: &Sandbox, bytes: &[u8]) -> Run {
+    let file = sandbox.file("scanned", bytes);
+    let mut command = sandbox.command();
+    command.arg("scan-text").arg(file);
+    sandbox.run(command)
+}
+
+/// Where `needle` starts in `haystack`.
+fn offset_of(haystack: &[u8], needle: &[u8]) -> usize {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+        .expect("needle present")
+}
+
+#[test]
+fn release_archive_binary_member_with_a_token_spelled_by_machine_code_passes_the_scan() {
+    scanner_set();
+    let sandbox = Sandbox::new().with_literals(&[SHORT]);
+    let (code, table) = spelled_by_chance();
+    for (format, member) in executables(&code, &table) {
+        let bytes = archive(|tar| tar.file(&format!("{TOP}/tool"), &member));
+        let run = upload_archive_in(&sandbox, &bytes);
+        assert!(
+            !run.stderr.contains("private rule"),
+            "{format}: {}",
+            run.stderr
+        );
+        scan_passed(&run);
+        let run = scan_text_in(&sandbox, &member);
+        assert!(run.ok, "{format}: {}", run.stderr);
+    }
+}
+
+#[test]
+fn release_archive_binary_member_with_a_token_in_a_run_of_text_is_refused_at_its_offset() {
+    scanner_set();
+    let sandbox = Sandbox::new().with_literals(&[SHORT]);
+    let (code, table) = spelled_by_chance();
+    // Six bytes of text, the shortest run read; a sentence in data; a path segment in code.
+    let six = format!("{SHORT}.io");
+    let sentence = format!("contact owner@{SHORT}.example for access");
+    let segment = format!("/srv/{SHORT}/");
+    let cases = [
+        (
+            code.clone(),
+            [&table[..], b"\0", six.as_bytes(), b"\0"].concat(),
+            six.clone(),
+        ),
+        (
+            code.clone(),
+            [&table[..], b"\0", sentence.as_bytes(), b"\n\0"].concat(),
+            sentence,
+        ),
+        (
+            [&code[..], b"\x00", segment.as_bytes(), b"\x00"].concat(),
+            table.clone(),
+            segment,
+        ),
+    ];
+    for (code, data, text) in cases {
+        for (format, member) in executables(&code, &data) {
+            let offset = offset_of(&member, text.as_bytes());
+            let bytes = archive(|tar| tar.file(&format!("{TOP}/tool"), &member));
+            refused_with(
+                &upload_archive_in(&sandbox, &bytes),
+                &format!(
+                    "{ARCHIVE} member 2 `{TOP}/tool`: artifact breaks 1 private rule(s): offset \
+                     {offset} private-identifiers;"
+                ),
+                SHORT,
+            );
+            let run = scan_text_in(&sandbox, &member);
+            refused_with(
+                &run,
+                &format!("breaks 1 private rule(s): offset {offset} private-identifiers;"),
+                SHORT,
+            );
+            assert!(!run.stderr.contains(&text), "{format}: {}", run.stderr);
+        }
+    }
+}
+
+#[test]
+fn release_archive_text_member_with_a_short_token_is_refused_by_its_line() {
+    scanner_set();
+    let sandbox = Sandbox::new().with_literals(&[SHORT]);
+    // The token alone on a line: shorter than any run of text a binary is read by.
+    let text = format!("# tool\n\n{SHORT}\n");
+    let bytes = archive(|tar| tar.file(&format!("{TOP}/README.md"), text.as_bytes()));
+    refused_with(
+        &upload_archive_in(&sandbox, &bytes),
+        &format!(
+            "{ARCHIVE} member 2 `{TOP}/README.md`, breaks 1 private rule(s): line 3 \
+             private-identifiers;"
+        ),
+        SHORT,
+    );
+    refused_with(
+        &scan_text_in(&sandbox, text.as_bytes()),
+        "breaks 1 private rule(s): line 3 private-identifiers;",
+        SHORT,
+    );
+    // A NUL after the first 8,192 bytes does not make a file binary: it is read as text.
+    let late = [
+        &b"a".repeat(8192)[..],
+        b"\0\x01",
+        SHORT.as_bytes(),
+        b"\x01\n",
+    ]
+    .concat();
+    refused_with(
+        &scan_text_in(&sandbox, &late),
+        "breaks 1 private rule(s): line 1 private-identifiers;",
+        SHORT,
+    );
 }
 
 #[test]
